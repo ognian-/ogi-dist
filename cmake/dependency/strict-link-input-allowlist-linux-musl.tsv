@@ -1,0 +1,11 @@
+# kind<TAB>basename<TAB>provider/reason
+startup	crt1.o	musl process entry
+startup	Scrt1.o	musl PIE process entry
+startup	crti.o	musl initialization prologue
+startup	crtn.o	musl initialization epilogue
+startup	crtbegin.o	GCC static initialization boundary
+startup	crtbeginS.o	GCC PIE static initialization boundary
+startup	crtend.o	GCC static initialization boundary
+startup	crtendS.o	GCC PIE static initialization boundary
+archive	libgcc.a	statically resolved compiler builtins, with extracted members requiring separate review
+dso	libc.so	musl C/POSIX/pthread/kernel substrate

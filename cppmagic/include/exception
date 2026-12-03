@@ -1,0 +1,6 @@
+#ifndef OGI_MAGIC_EXCEPTION
+#define OGI_MAGIC_EXCEPTION
+
+#include <ogi/magic/abi_exception.hpp>
+
+#endif  // OGI_MAGIC_EXCEPTION

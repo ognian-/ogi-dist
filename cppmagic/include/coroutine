@@ -1,0 +1,160 @@
+#ifndef OGI_MAGIC_COROUTINE
+#define OGI_MAGIC_COROUTINE
+
+#include <ogi/magic/cstddef.hpp>
+
+namespace std {
+
+// coroutine_traits
+
+template <class Result, class... ArgTypes>
+struct coroutine_traits {};
+
+template <class Result, class... ArgTypes>
+    requires requires { typename Result::promise_type; }
+struct coroutine_traits<Result, ArgTypes...> {
+    using promise_type = typename Result::promise_type;
+};
+
+// coroutine_handle — void specialization
+
+template <class Promise = void>
+struct coroutine_handle;
+
+template <>
+struct coroutine_handle<void> {
+    constexpr coroutine_handle() noexcept : _M_fr_ptr(nullptr) {}
+    constexpr coroutine_handle(decltype(nullptr)) noexcept
+        : _M_fr_ptr(nullptr) {}
+
+    constexpr coroutine_handle& operator=(decltype(nullptr)) noexcept {
+        _M_fr_ptr = nullptr;
+        return *this;
+    }
+
+    constexpr void* address() const noexcept { return _M_fr_ptr; }
+
+    static constexpr coroutine_handle from_address(void* addr) noexcept {
+        coroutine_handle h;
+        h._M_fr_ptr = addr;
+        return h;
+    }
+
+    constexpr explicit operator bool() const noexcept {
+        return _M_fr_ptr != nullptr;
+    }
+
+    bool done() const noexcept { return __builtin_coro_done(_M_fr_ptr); }
+
+    void resume() const { __builtin_coro_resume(_M_fr_ptr); }
+    void operator()() const { resume(); }
+
+    void destroy() const { __builtin_coro_destroy(_M_fr_ptr); }
+
+    friend constexpr bool operator==(coroutine_handle a,
+                                     coroutine_handle b) noexcept {
+        return a._M_fr_ptr == b._M_fr_ptr;
+    }
+
+    friend constexpr auto operator<=>(coroutine_handle a,
+                                      coroutine_handle b) noexcept {
+        // Use less-than comparisons to build a three-way result compatible
+        // with strong_ordering without including <compare>.
+        if (a._M_fr_ptr < b._M_fr_ptr)
+            return static_cast<signed char>(-1);
+        if (b._M_fr_ptr < a._M_fr_ptr)
+            return static_cast<signed char>(1);
+        return static_cast<signed char>(0);
+    }
+
+protected:
+    void* _M_fr_ptr;
+};
+
+// coroutine_handle — typed specialization
+
+template <class Promise>
+struct coroutine_handle : coroutine_handle<void> {
+    using coroutine_handle<void>::coroutine_handle;
+    using coroutine_handle<void>::operator=;
+
+    static constexpr coroutine_handle from_address(void* addr) noexcept {
+        coroutine_handle h;
+        h._M_fr_ptr = addr;
+        return h;
+    }
+
+    static coroutine_handle from_promise(Promise& p) noexcept {
+        coroutine_handle h;
+        h._M_fr_ptr = __builtin_coro_promise(
+            reinterpret_cast<char*>(&p), alignof(Promise), true);
+        return h;
+    }
+
+    Promise& promise() const {
+        return *static_cast<Promise*>(
+            __builtin_coro_promise(_M_fr_ptr, alignof(Promise), false));
+    }
+
+};
+
+// noop_coroutine
+
+struct noop_coroutine_promise {};
+
+template <>
+struct coroutine_handle<noop_coroutine_promise> : coroutine_handle<void> {
+    using promise_type = noop_coroutine_promise;
+
+    constexpr explicit operator bool() const noexcept { return true; }
+    constexpr bool done() const noexcept { return false; }
+
+    constexpr void resume() const noexcept {}
+    constexpr void operator()() const noexcept {}
+    constexpr void destroy() const noexcept {}
+
+    noop_coroutine_promise& promise() const noexcept {
+        return *static_cast<noop_coroutine_promise*>(
+            __builtin_coro_promise(_M_fr_ptr, alignof(noop_coroutine_promise),
+                                   false));
+    }
+
+private:
+    friend coroutine_handle<noop_coroutine_promise> noop_coroutine() noexcept;
+
+    static inline void _S_noop(void*) noexcept {}
+
+    struct _Frame {
+        void (*_M_resume)(void*);
+        void (*_M_destroy)(void*);
+    };
+    static inline _Frame _S_frame{_S_noop, _S_noop};
+
+    coroutine_handle() noexcept {
+        _M_fr_ptr = static_cast<void*>(&_S_frame);
+    }
+};
+
+using noop_coroutine_handle = coroutine_handle<noop_coroutine_promise>;
+
+inline noop_coroutine_handle noop_coroutine() noexcept {
+    return noop_coroutine_handle();
+}
+
+// suspend_always / suspend_never
+
+struct suspend_always {
+    constexpr bool await_ready() const noexcept { return false; }
+    constexpr void await_suspend(coroutine_handle<>) const noexcept {}
+    constexpr void await_resume() const noexcept {}
+};
+
+struct suspend_never {
+    constexpr bool await_ready() const noexcept { return true; }
+    constexpr void await_suspend(coroutine_handle<>) const noexcept {}
+    constexpr void await_resume() const noexcept {}
+};
+
+}  // namespace std
+
+#endif  // OGI_MAGIC_COROUTINE

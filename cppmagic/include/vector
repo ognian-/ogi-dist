@@ -1,0 +1,124 @@
+#ifndef OGI_MAGIC_VECTOR
+#define OGI_MAGIC_VECTOR
+
+#include <initializer_list>
+#include <ogi/magic/abi_stubs.hpp>
+#include <ogi/magic/consteval_only.hpp>
+#include <ogi/magic/cstddef.hpp>
+
+namespace std {
+
+template <class T, class Alloc = allocator<T>>
+class vector {
+    T* data_ = nullptr;
+    ogi::magic::size_t size_ = 0;
+    ogi::magic::size_t cap_ = 0;
+
+    constexpr void grow(ogi::magic::size_t new_cap) {
+        T* new_data = new T[new_cap];
+        for (ogi::magic::size_t i = 0; i < size_; ++i)
+            new_data[i] = static_cast<T&&>(data_[i]);
+        delete[] data_;
+        data_ = new_data;
+        cap_ = new_cap;
+    }
+
+public:
+    using value_type = T;
+    using size_type = ogi::magic::size_t;
+    using reference = T&;
+    using const_reference = const T&;
+    using pointer = T*;
+    using const_pointer = const T*;
+    using iterator = T*;
+    using const_iterator = const T*;
+
+    constexpr vector() {
+        ::ogi::magic::detail::require_consteval_replacement();
+    }
+
+    constexpr explicit vector(ogi::magic::size_t n)
+        : data_(new T[n]{}), size_(n), cap_(n) {
+        ::ogi::magic::detail::require_consteval_replacement();
+    }
+
+    constexpr vector(std::initializer_list<T> il)
+        : data_(new T[il.size()]), size_(il.size()), cap_(il.size()) {
+        ::ogi::magic::detail::require_consteval_replacement();
+        ogi::magic::size_t i = 0;
+        for (auto it = il.begin(); it != il.end(); ++it) data_[i++] = *it;
+    }
+
+    constexpr vector(const vector& o)
+        : data_(new T[o.size_]), size_(o.size_), cap_(o.size_) {
+        ::ogi::magic::detail::require_consteval_replacement();
+        for (ogi::magic::size_t i = 0; i < size_; ++i) data_[i] = o.data_[i];
+    }
+
+    constexpr vector(vector&& o) noexcept
+        : data_(o.data_), size_(o.size_), cap_(o.cap_) {
+        ::ogi::magic::detail::require_consteval_replacement();
+        o.data_ = nullptr;
+        o.size_ = 0;
+        o.cap_ = 0;
+    }
+
+    constexpr ~vector() {
+        ::ogi::magic::detail::require_consteval_replacement();
+        delete[] data_;
+    }
+
+    constexpr vector& operator=(const vector& o) {
+        if (this != &o) {
+            delete[] data_;
+            data_ = new T[o.size_];
+            size_ = o.size_;
+            cap_ = o.size_;
+            for (ogi::magic::size_t i = 0; i < size_; ++i)
+                data_[i] = o.data_[i];
+        }
+        return *this;
+    }
+
+    constexpr vector& operator=(vector&& o) noexcept {
+        if (this != &o) {
+            delete[] data_;
+            data_ = o.data_;
+            size_ = o.size_;
+            cap_ = o.cap_;
+            o.data_ = nullptr;
+            o.size_ = 0;
+            o.cap_ = 0;
+        }
+        return *this;
+    }
+
+    constexpr void push_back(const T& v) {
+        if (size_ == cap_) grow(cap_ ? cap_ * 2 : 4);
+        data_[size_++] = v;
+    }
+
+    constexpr void push_back(T&& v) {
+        if (size_ == cap_) grow(cap_ ? cap_ * 2 : 4);
+        data_[size_++] = static_cast<T&&>(v);
+    }
+
+    constexpr T* data() { return data_; }
+    constexpr const T* data() const { return data_; }
+    constexpr ogi::magic::size_t size() const { return size_; }
+    constexpr bool empty() const { return size_ == 0; }
+
+    constexpr T& operator[](ogi::magic::size_t i) { return data_[i]; }
+    constexpr const T& operator[](ogi::magic::size_t i) const {
+        return data_[i];
+    }
+
+    constexpr T* begin() { return data_; }
+    constexpr const T* begin() const { return data_; }
+    constexpr T* end() { return data_ + size_; }
+    constexpr const T* end() const { return data_ + size_; }
+};
+
+}  // namespace std
+
+#endif  // OGI_MAGIC_VECTOR

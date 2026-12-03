@@ -1,0 +1,1053 @@
+#define OGI_TEST_PAGE_ALLOCATOR_HOOKS 1
+
+#include <ogi/experimental/cdra.hpp>
+
+#include <ogi/chain.hpp>
+#include <ogi/memory.hpp>
+
+#include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <time.h>
+
+namespace m = ogi;
+namespace x = ogi::experimental;
+
+namespace {
+
+using page_allocator = m::page_allocator<32, 14>;
+using chain_allocator = m::chain_allocator<page_allocator>;
+using cdra = x::cooperative_dyadic_region_allocator<32, 14>;
+
+constexpr m::size_t arena_bytes = m::size_t{1} << 32;
+constexpr m::size_t leaf_bytes = m::size_t{1} << 14;
+constexpr m::size_t page_count = arena_bytes / leaf_bytes;
+
+struct metrics {
+  m::size_t operations{};
+  m::size_t elapsed_ns{};
+  m::size_t requested_bytes{};
+  m::size_t returned_bytes{};
+  m::size_t live_bytes{};
+  m::size_t peak_owned_bytes{};
+  m::size_t copied_bytes{};
+  m::size_t copy_move_constructors{};
+  m::size_t saved_pointer_failures{};
+  m::size_t metadata_bytes{};
+  m::size_t bookkeeping_bytes{};
+  m::size_t largest_free_bytes{};
+  m::size_t late_large_success{};
+  m::size_t visited_units{};
+  m::size_t splits{};
+  m::size_t coalesces{};
+  m::size_t expansion_attempts{};
+  m::size_t expansion_successes{};
+  m::size_t allocation_calls{};
+  m::size_t full_recovery{};
+  uint64_t checksum{};
+};
+
+struct region_token {
+  m::byte* data{};
+  m::size_t capacity{};
+  m::size_t requested{};
+  m::size_t first{};
+  m::size_t second{};
+};
+
+static m::size_t now_ns() noexcept {
+  timespec value{};
+  if (::clock_gettime(CLOCK_MONOTONIC, &value) != 0) {
+    perror("clock_gettime");
+    abort();
+  }
+  return static_cast<m::size_t>(value.tv_sec) * m::size_t{1000000000} +
+         static_cast<m::size_t>(value.tv_nsec);
+}
+
+static bool strings_equal(const char* lhs, const char* rhs) noexcept {
+  return ::strcmp(lhs, rhs) == 0;
+}
+
+static m::size_t parse_size(const char* text) noexcept {
+  if (!text || *text == 0) return 0;
+  m::size_t value = 0;
+  while (*text >= '0' && *text <= '9') {
+    auto digit = static_cast<m::size_t>(*text - '0');
+    if (value > (~m::size_t{0} - digit) / 10) return 0;
+    value = value * 10 + digit;
+    ++text;
+  }
+  return *text == 0 ? value : 0;
+}
+
+class aligned_buffer {
+  void* data_{};
+
+ public:
+  aligned_buffer(m::size_t bytes, m::size_t alignment) noexcept {
+    if (alignment < sizeof(void*)) alignment = sizeof(void*);
+    if (::posix_memalign(&data_, alignment, bytes) != 0 || !data_) {
+      fprintf(stderr, "metadata allocation failed: bytes=%zu alignment=%zu\n",
+              static_cast<size_t>(bytes), static_cast<size_t>(alignment));
+      abort();
+    }
+    ::memset(data_, 0, bytes);
+  }
+
+  ~aligned_buffer() noexcept { ::free(data_); }
+  aligned_buffer(const aligned_buffer&) = delete;
+  aligned_buffer& operator=(const aligned_buffer&) = delete;
+
+  void* data() const noexcept { return data_; }
+};
+
+class aligned_arena {
+  void* mapping_{};
+  m::size_t mapping_bytes_{};
+  m::byte* data_{};
+
+ public:
+  aligned_arena() noexcept : mapping_bytes_{arena_bytes + leaf_bytes} {
+    mapping_ = ::mmap(nullptr, mapping_bytes_, PROT_READ | PROT_WRITE,
+                      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (mapping_ == MAP_FAILED) {
+      fprintf(stderr, "arena mmap failed: errno=%d\n", errno);
+      abort();
+    }
+    auto address = reinterpret_cast<m::uintptr_t>(mapping_);
+    auto aligned = (address + leaf_bytes - 1) & ~(leaf_bytes - 1);
+    data_ = reinterpret_cast<m::byte*>(aligned);
+  }
+
+  ~aligned_arena() noexcept {
+    if (mapping_ && mapping_ != MAP_FAILED)
+      (void)::munmap(mapping_, mapping_bytes_);
+  }
+  aligned_arena(const aligned_arena&) = delete;
+  aligned_arena& operator=(const aligned_arena&) = delete;
+
+  m::byte* data() const noexcept { return data_; }
+};
+
+struct page_environment {
+  aligned_arena arena{};
+  aligned_buffer metadata{page_allocator::metadata_size,
+                          page_allocator::metadata_alignment};
+  page_allocator allocator;
+
+  page_environment() noexcept
+      : allocator{static_cast<char*>(metadata.data()), arena.data(),
+                  {m::page_advice_policy::skip}} {}
+};
+
+struct chain_environment {
+  aligned_arena arena{};
+  aligned_buffer page_metadata{page_allocator::metadata_size,
+                               page_allocator::metadata_alignment};
+  page_allocator pages;
+  aligned_buffer chain_metadata{chain_allocator::metadata_size,
+                                chain_allocator::metadata_alignment};
+  chain_allocator allocator;
+
+  chain_environment() noexcept
+      : pages{static_cast<char*>(page_metadata.data()), arena.data(),
+              {m::page_advice_policy::skip}},
+        allocator{pages, static_cast<char*>(chain_metadata.data())} {}
+};
+
+struct cdra_environment {
+  aligned_arena arena{};
+  aligned_buffer metadata{cdra::metadata_size, cdra::metadata_alignment};
+  cdra allocator{};
+
+  cdra_environment() noexcept {
+    auto initialized = allocator.initialize(arena.data(), arena_bytes,
+                                            metadata.data(),
+                                            cdra::metadata_size);
+    if (!initialized) {
+      fprintf(stderr, "CDRA initialization failed: %u\n",
+              static_cast<unsigned>(initialized.error()));
+      abort();
+    }
+  }
+};
+
+static void add_live(metrics& out, m::size_t bytes) noexcept {
+  out.live_bytes += bytes;
+  if (out.live_bytes > out.peak_owned_bytes)
+    out.peak_owned_bytes = out.live_bytes;
+}
+
+static unsigned order_for_pages(m::size_t pages) noexcept {
+  unsigned order = 0;
+  m::size_t capacity = 1;
+  while (capacity < pages) {
+    capacity <<= 1;
+    ++order;
+  }
+  return order;
+}
+
+class cdra_adapter {
+  cdra_environment& environment_;
+  metrics& metrics_;
+  x::cdra_placement placement_;
+
+ public:
+  using token = region_token;
+
+  cdra_adapter(cdra_environment& environment, metrics& result,
+               x::cdra_placement placement) noexcept
+      : environment_{environment}, metrics_{result}, placement_{placement} {
+    metrics_.metadata_bytes = cdra::metadata_size;
+    metrics_.bookkeeping_bytes += sizeof(cdra);
+  }
+
+  bool acquire(region_token& token, m::size_t pages) noexcept {
+    auto order = order_for_pages(pages);
+    auto acquired = environment_.allocator.try_acquire(
+        {order, order, order, placement_});
+    ++metrics_.allocation_calls;
+    metrics_.requested_bytes += pages * leaf_bytes;
+    if (!acquired) return false;
+    token = {acquired->data,
+             acquired->size,
+             pages * leaf_bytes,
+             acquired->id.order,
+             acquired->id.index};
+    metrics_.returned_bytes += token.capacity;
+    add_live(metrics_, token.capacity);
+    return true;
+  }
+
+  void release(region_token& token) noexcept {
+    x::cdra_region region{{static_cast<unsigned>(token.first), token.second},
+                          token.data, token.capacity};
+    if (!environment_.allocator.release(region)) abort();
+    metrics_.live_bytes -= token.capacity;
+    token = {};
+  }
+
+  bool grow(region_token& token, m::size_t pages) noexcept {
+    auto desired_order = order_for_pages(pages);
+    auto old_pointer = token.data;
+    auto old_requested = token.requested;
+    auto old_capacity = token.capacity;
+    x::cdra_region region{{static_cast<unsigned>(token.first), token.second},
+                          token.data, token.capacity};
+    bool expanded = true;
+    while (region.id.order < desired_order) {
+      ++metrics_.allocation_calls;
+      if (!environment_.allocator.try_expand_right(region)) {
+        expanded = false;
+        break;
+      }
+      auto increment = region.size - token.capacity;
+      metrics_.returned_bytes += increment;
+      add_live(metrics_, increment);
+      token.capacity = region.size;
+      token.first = region.id.order;
+      token.second = region.id.index;
+    }
+    if (expanded) {
+      auto new_requested = pages * leaf_bytes;
+      metrics_.requested_bytes += new_requested - old_requested;
+      token.requested = new_requested;
+      token.data = region.data;
+      return token.data == old_pointer;
+    }
+
+    region_token replacement{};
+    if (!acquire(replacement, pages)) return false;
+    replacement.data[0] = token.data[0];
+    metrics_.copied_bytes += old_requested;
+    if (replacement.data != old_pointer) ++metrics_.saved_pointer_failures;
+    release(token);
+    token = replacement;
+    (void)old_capacity;
+    return true;
+  }
+
+  void prepare_growth_auxiliary() noexcept {}
+
+  void observe_largest_free() noexcept {
+    auto snapshot = environment_.allocator.snapshot();
+    metrics_.largest_free_bytes = snapshot.has_free_region
+                                      ? cdra::capacity_for_order(
+                                            snapshot.largest_free_order)
+                                      : 0;
+  }
+
+  void finalize() noexcept {
+    auto snapshot = environment_.allocator.snapshot();
+    metrics_.visited_units = snapshot.visited_nodes;
+    metrics_.splits = snapshot.split_operations;
+    metrics_.coalesces = snapshot.coalesce_operations;
+    metrics_.expansion_attempts = snapshot.expansion_attempts;
+    metrics_.expansion_successes = snapshot.expansion_successes;
+    if (metrics_.largest_free_bytes == 0)
+      metrics_.largest_free_bytes = snapshot.has_free_region
+                                        ? cdra::capacity_for_order(
+                                              snapshot.largest_free_order)
+                                        : 0;
+    auto root = environment_.allocator.try_claim_exact({cdra::height, 0});
+    metrics_.full_recovery = root ? 1 : 0;
+    if (root && !environment_.allocator.release(*root)) abort();
+  }
+};
+
+static void count_single_scan(void* context, m::size_t) noexcept {
+  auto* count = static_cast<m::size_t*>(context);
+  ++*count;
+}
+
+static void count_multi_scan(void* context, m::size_t) noexcept {
+  auto* count = static_cast<m::size_t*>(context);
+  ++*count;
+}
+
+class page_hook_scope {
+  m::detail::page_allocator_test_hooks hooks_{};
+
+ public:
+  explicit page_hook_scope(m::size_t& scans) noexcept {
+    hooks_.context = &scans;
+    hooks_.before_single_word_scan = count_single_scan;
+    hooks_.before_multi_word_scan = count_multi_scan;
+    m::atomic_store(&m::detail::page_allocator_active_test_hooks, &hooks_,
+                    m::memory_order::release);
+  }
+  ~page_hook_scope() noexcept {
+    m::atomic_store(&m::detail::page_allocator_active_test_hooks,
+                    static_cast<m::detail::page_allocator_test_hooks*>(nullptr),
+                    m::memory_order::release);
+  }
+};
+
+template <bool ExactControl>
+class page_adapter {
+  page_environment& environment_;
+  metrics& metrics_;
+  m::size_t cursor_{};
+  m::size_t scans_{};
+  page_hook_scope hooks_{scans_};
+
+  static m::size_t words_touched(m::size_t start,
+                                 m::size_t count) noexcept {
+    return (start % 64 + count + 63) / 64;
+  }
+
+  bool exact_acquire(region_token& token, m::size_t pages) noexcept {
+    auto alignment = m::size_t{1} << order_for_pages(pages);
+    auto blocks = page_count / alignment;
+    auto first_block = (cursor_ / alignment) % blocks;
+    for (m::size_t attempt = 0; attempt < blocks; ++attempt) {
+      auto block = (first_block + attempt) % blocks;
+      auto start = block * alignment;
+      scans_ += words_touched(start, pages);
+      if (!environment_.allocator.try_allocate_exact(
+              static_cast<page_allocator::page_t>(start),
+              static_cast<page_allocator::page_t>(pages)))
+        continue;
+      cursor_ = start + alignment;
+      token.first = start;
+      return true;
+    }
+    return false;
+  }
+
+ public:
+  using token = region_token;
+
+  page_adapter(page_environment& environment, metrics& result) noexcept
+      : environment_{environment}, metrics_{result} {
+    metrics_.metadata_bytes = page_allocator::metadata_size;
+    metrics_.bookkeeping_bytes += sizeof(page_allocator);
+  }
+
+  bool acquire(region_token& token, m::size_t pages) noexcept {
+    ++metrics_.allocation_calls;
+    metrics_.requested_bytes += pages * leaf_bytes;
+    bool success = false;
+    if constexpr (ExactControl) {
+      success = exact_acquire(token, pages);
+    } else {
+      auto page = environment_.allocator.allocate(
+          static_cast<page_allocator::page_t>(pages));
+      success = page != page_allocator::nil_page;
+      token.first = static_cast<m::size_t>(page);
+    }
+    if (!success) {
+      token = {};
+      return false;
+    }
+    token.data = environment_.arena.data() + token.first * leaf_bytes;
+    token.capacity = pages * leaf_bytes;
+    token.requested = token.capacity;
+    token.second = pages;
+    metrics_.returned_bytes += token.capacity;
+    add_live(metrics_, token.capacity);
+    return true;
+  }
+
+  void release(region_token& token) noexcept {
+    environment_.allocator.deallocate(
+        static_cast<page_allocator::page_t>(token.first),
+        static_cast<page_allocator::page_t>(token.second));
+    metrics_.live_bytes -= token.capacity;
+    token = {};
+  }
+
+  bool grow(region_token& token, m::size_t pages) noexcept {
+    auto old_pointer = token.data;
+    auto old_requested = token.requested;
+    auto additional = pages - token.second;
+    if constexpr (ExactControl) {
+      scans_ += words_touched(token.first + token.second, additional);
+      ++metrics_.expansion_attempts;
+      ++metrics_.allocation_calls;
+      if (environment_.allocator.try_expand_right(
+              static_cast<page_allocator::page_t>(token.first),
+              static_cast<page_allocator::page_t>(token.second),
+              static_cast<page_allocator::page_t>(additional))) {
+        ++metrics_.expansion_successes;
+        auto extra_bytes = additional * leaf_bytes;
+        token.second = pages;
+        token.capacity += extra_bytes;
+        token.requested += extra_bytes;
+        metrics_.requested_bytes += extra_bytes;
+        metrics_.returned_bytes += extra_bytes;
+        add_live(metrics_, extra_bytes);
+        return token.data == old_pointer;
+      }
+    }
+
+    region_token replacement{};
+    if (!acquire(replacement, pages)) return false;
+    replacement.data[0] = token.data[0];
+    metrics_.copied_bytes += old_requested;
+    if (replacement.data != old_pointer) ++metrics_.saved_pointer_failures;
+    release(token);
+    token = replacement;
+    return true;
+  }
+
+  void prepare_growth_auxiliary() noexcept {
+    if constexpr (ExactControl) cursor_ = page_count / 2;
+  }
+
+  void observe_largest_free() noexcept {
+    metrics_.largest_free_bytes =
+        environment_.allocator.largest_free_run_for_test() * leaf_bytes;
+  }
+
+  void finalize() noexcept {
+    metrics_.visited_units = scans_;
+    if (metrics_.largest_free_bytes == 0) observe_largest_free();
+    auto recovered = environment_.allocator.try_allocate_exact(
+        page_allocator::page_t{0},
+        static_cast<page_allocator::page_t>(page_count));
+    metrics_.full_recovery = recovered ? 1 : 0;
+    if (recovered)
+      environment_.allocator.deallocate(
+          page_allocator::page_t{0},
+          static_cast<page_allocator::page_t>(page_count));
+  }
+};
+
+struct scatter_token : region_token {
+  page_allocator::page_run runs[32]{};
+  m::size_t run_count{};
+};
+
+class page_scatter_adapter {
+  page_environment& environment_;
+  metrics& metrics_;
+  m::size_t scans_{};
+  page_hook_scope hooks_{scans_};
+
+ public:
+  using token = scatter_token;
+
+  page_scatter_adapter(page_environment& environment, metrics& result) noexcept
+      : environment_{environment}, metrics_{result} {
+    metrics_.metadata_bytes = page_allocator::metadata_size;
+    metrics_.bookkeeping_bytes += sizeof(page_allocator);
+  }
+
+  bool acquire(token& out, m::size_t pages) noexcept {
+    ++metrics_.allocation_calls;
+    metrics_.requested_bytes += pages * leaf_bytes;
+    m::size_t allocated = pages;
+    auto run_count =
+        environment_.allocator.allocate(allocated, out.runs, 32);
+    if (allocated != pages) {
+      for (m::size_t run = 0; run < run_count; ++run)
+        environment_.allocator.deallocate(out.runs[run].start,
+                                          out.runs[run].count);
+      out = {};
+      return false;
+    }
+    out.run_count = run_count;
+    out.data = environment_.arena.data() +
+               static_cast<m::size_t>(out.runs[0].start) * leaf_bytes;
+    out.capacity = pages * leaf_bytes;
+    out.requested = out.capacity;
+    metrics_.returned_bytes += out.capacity;
+    add_live(metrics_, out.capacity);
+    return true;
+  }
+
+  void release(token& value) noexcept {
+    for (m::size_t run = 0; run < value.run_count; ++run)
+      environment_.allocator.deallocate(value.runs[run].start,
+                                        value.runs[run].count);
+    metrics_.live_bytes -= value.capacity;
+    value = {};
+  }
+
+  bool grow(token& value, m::size_t pages) noexcept {
+    auto* old_pointer = value.data;
+    auto old_requested = value.requested;
+    token replacement{};
+    if (!acquire(replacement, pages)) return false;
+    replacement.data[0] = value.data[0];
+    metrics_.copied_bytes += old_requested;
+    if (replacement.data != old_pointer) ++metrics_.saved_pointer_failures;
+    release(value);
+    value = replacement;
+    return true;
+  }
+
+  void prepare_growth_auxiliary() noexcept {}
+
+  void observe_largest_free() noexcept {
+    metrics_.largest_free_bytes =
+        environment_.allocator.largest_free_run_for_test() * leaf_bytes;
+  }
+
+  void finalize() noexcept {
+    metrics_.visited_units = scans_;
+    if (metrics_.largest_free_bytes == 0) observe_largest_free();
+    auto recovered = environment_.allocator.try_allocate_exact(
+        page_allocator::page_t{0},
+        static_cast<page_allocator::page_t>(page_count));
+    metrics_.full_recovery = recovered ? 1 : 0;
+    if (recovered)
+      environment_.allocator.deallocate(
+          page_allocator::page_t{0},
+          static_cast<page_allocator::page_t>(page_count));
+  }
+};
+
+class chain_adapter {
+  chain_environment& environment_;
+  metrics& metrics_;
+  m::size_t scans_{};
+  page_hook_scope hooks_{scans_};
+
+ public:
+  using token = region_token;
+
+  chain_adapter(chain_environment& environment, metrics& result) noexcept
+      : environment_{environment}, metrics_{result} {
+    metrics_.metadata_bytes =
+        page_allocator::metadata_size + chain_allocator::metadata_size;
+    metrics_.bookkeeping_bytes +=
+        sizeof(page_allocator) + sizeof(chain_allocator);
+  }
+
+  bool acquire(region_token& token, m::size_t pages) noexcept {
+    auto requested = pages * leaf_bytes;
+    ++metrics_.allocation_calls;
+    metrics_.requested_bytes += requested;
+    auto acquired = environment_.allocator.try_allocate(
+        static_cast<chain_allocator::size_type>(requested));
+    if (!acquired) return false;
+    token = {acquired.memory.data,
+             static_cast<m::size_t>(acquired.memory.count),
+             requested,
+             0,
+             0};
+    metrics_.returned_bytes += token.capacity;
+    add_live(metrics_, token.capacity);
+    return true;
+  }
+
+  void release(region_token& token) noexcept {
+    environment_.allocator.deallocate(
+        token.data, static_cast<chain_allocator::size_type>(token.capacity));
+    metrics_.live_bytes -= token.capacity;
+    token = {};
+  }
+
+  bool grow(region_token& token, m::size_t pages) noexcept {
+    auto old_pointer = token.data;
+    auto old_requested = token.requested;
+    region_token replacement{};
+    if (!acquire(replacement, pages)) return false;
+    replacement.data[0] = token.data[0];
+    metrics_.copied_bytes += old_requested;
+    if (replacement.data != old_pointer) ++metrics_.saved_pointer_failures;
+    release(token);
+    token = replacement;
+    return true;
+  }
+
+  void prepare_growth_auxiliary() noexcept {}
+
+  void observe_largest_free() noexcept {
+    auto snapshot = environment_.allocator.debug_memory_stats_snapshot();
+    metrics_.largest_free_bytes = snapshot.largest_free_hole_bytes;
+    auto page_run = environment_.pages.largest_free_run_for_test() * leaf_bytes;
+    if (page_run > metrics_.largest_free_bytes)
+      metrics_.largest_free_bytes = page_run;
+  }
+
+  void finalize() noexcept {
+    metrics_.visited_units = scans_;
+    if (metrics_.largest_free_bytes == 0) observe_largest_free();
+    auto recovered = environment_.pages.try_allocate_exact(
+        page_allocator::page_t{0},
+        static_cast<page_allocator::page_t>(page_count));
+    metrics_.full_recovery = recovered ? 1 : 0;
+    if (recovered)
+      environment_.pages.deallocate(
+          page_allocator::page_t{0},
+          static_cast<page_allocator::page_t>(page_count));
+  }
+};
+
+template <class Adapter>
+static bool late_large_probe(Adapter& adapter, metrics& result,
+                             m::size_t pages = 1024) noexcept {
+  typename Adapter::token late{};
+  bool success = adapter.acquire(late, pages);
+  result.late_large_success = success ? 1 : 0;
+  if (success) adapter.release(late);
+  return success;
+}
+
+template <class Adapter>
+static bool raw_order_workload(Adapter& adapter, metrics& result,
+                               m::size_t iterations) noexcept {
+  result.bookkeeping_bytes += sizeof(typename Adapter::token);
+  auto start = now_ns();
+  for (m::size_t iteration = 0; iteration < iterations; ++iteration) {
+    // Order 17 is the largest coarse request representable by every baseline;
+    // the full-root order remains covered by correctness/recovery probes.
+    auto order = static_cast<unsigned>(iteration % 18);
+    auto pages = m::size_t{1} << order;
+    if ((iteration & 1) != 0 && order != 17) ++pages;
+    typename Adapter::token token{};
+    if (!adapter.acquire(token, pages)) return false;
+    token.data[0] = static_cast<m::byte>(iteration);
+    result.checksum += static_cast<uint64_t>(token.capacity ^ pages);
+    adapter.release(token);
+  }
+  if (!late_large_probe(adapter, result)) return false;
+  result.elapsed_ns = now_ns() - start;
+  result.operations = iterations * 2 + 2;
+  adapter.observe_largest_free();
+  adapter.finalize();
+  return result.live_bytes == 0 && result.full_recovery != 0;
+}
+
+template <class Adapter>
+static bool chain_trace_workload(Adapter& adapter, metrics& result,
+                                 m::size_t iterations) noexcept {
+  typename Adapter::token tokens[64]{};
+  unsigned char active[64]{};
+  result.bookkeeping_bytes += sizeof(tokens) + sizeof(active);
+  m::size_t cycles = iterations / 32;
+  if (cycles == 0) cycles = 1;
+  m::size_t measured = 0;
+  static constexpr m::size_t sizes[] = {1, 2, 3, 5, 8, 13, 17, 33};
+
+  auto start = now_ns();
+  for (m::size_t cycle = 0; cycle < cycles; ++cycle) {
+    for (m::size_t index = 0; index < 32; ++index) {
+      auto pages = sizes[(index + cycle) % 8];
+      if (!adapter.acquire(tokens[index], pages)) return false;
+      active[index] = 1;
+      tokens[index].data[0] = static_cast<m::byte>(index + 1);
+    }
+    for (m::size_t index = 1; index < 32; index += 3) {
+      adapter.release(tokens[index]);
+      active[index] = 0;
+    }
+    measured += now_ns() - start;
+    adapter.observe_largest_free();
+    start = now_ns();
+    m::size_t replacement = 32;
+    for (m::size_t index = 1; index < 32; index += 3) {
+      if (!adapter.acquire(tokens[replacement], sizes[index % 8]))
+        return false;
+      tokens[replacement].data[0] = static_cast<m::byte>(replacement + 1);
+      active[replacement++] = 1;
+    }
+    for (m::size_t index = 0; index < 64; ++index) {
+      if (!active[index]) continue;
+      result.checksum += static_cast<uint64_t>(tokens[index].data[0]);
+      adapter.release(tokens[index]);
+      active[index] = 0;
+    }
+  }
+  if (!late_large_probe(adapter, result)) return false;
+  measured += now_ns() - start;
+  result.elapsed_ns = measured;
+  result.operations = cycles * 86 + 2;
+  adapter.finalize();
+  return result.live_bytes == 0 && result.full_recovery != 0;
+}
+
+template <class Adapter>
+static bool mixed_fragmentation_workload(Adapter& adapter, metrics& result,
+                                         m::size_t iterations) noexcept {
+  typename Adapter::token anchors[8]{};
+  typename Adapter::token scratch[32]{};
+  result.bookkeeping_bytes += sizeof(anchors) + sizeof(scratch);
+  auto start = now_ns();
+  for (m::size_t index = 0; index < 8; ++index) {
+    if (!adapter.acquire(anchors[index], 8 + index * 2)) return false;
+    anchors[index].data[0] = static_cast<m::byte>(0xa0 + index);
+  }
+  m::size_t rounds = iterations / 32;
+  if (rounds == 0) rounds = 1;
+  for (m::size_t round = 0; round < rounds; ++round) {
+    for (m::size_t index = 0; index < 32; ++index) {
+      auto pages = m::size_t{1} + ((index * 5 + round) % 11);
+      if (!adapter.acquire(scratch[index], pages)) return false;
+      scratch[index].data[0] = static_cast<m::byte>(index);
+    }
+    for (m::size_t offset = 0; offset < 32; ++offset) {
+      auto index = (offset * 13) % 32;
+      result.checksum += static_cast<uint64_t>(scratch[index].data[0]);
+      adapter.release(scratch[index]);
+    }
+  }
+  for (m::size_t index = 0; index < 4; ++index) {
+    auto old = anchors[index].data;
+    if (!adapter.grow(anchors[index], 32 + index * 8)) return false;
+    if (anchors[index].data == old &&
+        anchors[index].data[0] != static_cast<m::byte>(0xa0 + index))
+      ++result.saved_pointer_failures;
+  }
+  auto measured = now_ns() - start;
+  adapter.observe_largest_free();
+  start = now_ns();
+  if (!late_large_probe(adapter, result, 4096)) return false;
+  for (m::size_t index = 0; index < 8; ++index) {
+    result.checksum += static_cast<uint64_t>(anchors[index].data[0]);
+    adapter.release(anchors[index]);
+  }
+  result.elapsed_ns = measured + now_ns() - start;
+  result.operations = rounds * 64 + 22;
+  adapter.finalize();
+  return result.live_bytes == 0 && result.full_recovery != 0;
+}
+
+template <class Adapter>
+static bool growth_corridor_workload(Adapter& adapter, metrics& result,
+                                     m::size_t iterations) noexcept {
+  typename Adapter::token owner{};
+  typename Adapter::token auxiliary{};
+  result.bookkeeping_bytes += sizeof(owner) + sizeof(auxiliary);
+  m::size_t cycles = iterations / 16;
+  if (cycles == 0) cycles = 1;
+  m::size_t measured = 0;
+  auto start = now_ns();
+  for (m::size_t cycle = 0; cycle < cycles; ++cycle) {
+    if (!adapter.acquire(owner, 1)) return false;
+    owner.data[0] = m::byte{0x6d};
+    for (unsigned order = 1; order <= 10; ++order) {
+      adapter.prepare_growth_auxiliary();
+      if (!adapter.acquire(auxiliary, 1)) return false;
+      auto* before = owner.data;
+      if (!adapter.grow(owner, m::size_t{1} << order)) return false;
+      if (owner.data == before && owner.data[0] != m::byte{0x6d})
+        ++result.saved_pointer_failures;
+      result.checksum += static_cast<uint64_t>(owner.capacity);
+      adapter.release(auxiliary);
+    }
+    if (cycle + 1 == cycles) {
+      measured += now_ns() - start;
+      adapter.observe_largest_free();
+      start = now_ns();
+    }
+    adapter.release(owner);
+  }
+  result.elapsed_ns = measured + now_ns() - start;
+  result.operations = cycles * 32;
+  result.late_large_success = 1;
+  adapter.finalize();
+  return result.live_bytes == 0 && result.full_recovery != 0;
+}
+
+template <class Adapter>
+static bool segmented_append_workload(Adapter& adapter, metrics& result,
+                                      m::size_t iterations) noexcept {
+  typename Adapter::token segments[64]{};
+  m::size_t used[64]{};
+  result.bookkeeping_bytes += sizeof(segments) + sizeof(used);
+  auto target = iterations * 256;
+  if (target < 32768) target = 32768;
+  m::size_t segment_count = 0;
+  m::size_t page_capacity = 1;
+  int* saved = nullptr;
+
+  auto start = now_ns();
+  for (m::size_t value = 0; value < target; ++value) {
+    if (segment_count == 0 ||
+        used[segment_count - 1] * sizeof(int) ==
+            segments[segment_count - 1].capacity) {
+      if (segment_count == 64 ||
+          !adapter.acquire(segments[segment_count], page_capacity))
+        return false;
+      used[segment_count] = 0;
+      ++segment_count;
+      if (page_capacity < 1024) page_capacity <<= 1;
+    }
+    auto index = segment_count - 1;
+    auto* integers = reinterpret_cast<int*>(segments[index].data);
+    integers[used[index]++] = static_cast<int>(value);
+    if (!saved) saved = integers;
+  }
+  if (!saved || *saved != 0) ++result.saved_pointer_failures;
+  for (m::size_t segment = 0; segment < segment_count; ++segment) {
+    auto* integers = reinterpret_cast<int*>(segments[segment].data);
+    for (m::size_t index = 0; index < used[segment]; ++index) {
+      result.checksum += static_cast<uint64_t>(integers[index]);
+    }
+  }
+  if (*saved != 0) ++result.saved_pointer_failures;
+  for (m::size_t segment = segment_count; segment > 0; --segment)
+    adapter.release(segments[segment - 1]);
+  result.elapsed_ns = now_ns() - start;
+  result.operations = target * 2;
+  // The application asked to store exactly `target` integers. Segment-size
+  // requests are a builder choice and must not conceal unused tail capacity.
+  result.requested_bytes = target * sizeof(int);
+  result.late_large_success = 1;
+  adapter.observe_largest_free();
+  adapter.finalize();
+  return result.live_bytes == 0 && result.full_recovery != 0 &&
+         result.saved_pointer_failures == 0;
+}
+
+template <class Adapter>
+static bool awkward_capacity_workload(Adapter& adapter, metrics& result,
+                                      m::size_t iterations) noexcept {
+  typename Adapter::token tokens[32]{};
+  result.bookkeeping_bytes += sizeof(tokens);
+  m::size_t cycles = iterations / 32;
+  if (cycles == 0) cycles = 1;
+  m::size_t measured = 0;
+  auto start = now_ns();
+  for (m::size_t cycle = 0; cycle < cycles; ++cycle) {
+    for (m::size_t index = 0; index < 32; ++index) {
+      auto order = static_cast<unsigned>(index % 9);
+      auto pages = (m::size_t{1} << order) + 1;
+      if (!adapter.acquire(tokens[index], pages)) return false;
+      tokens[index].data[0] = static_cast<m::byte>(index);
+    }
+    measured += now_ns() - start;
+    adapter.observe_largest_free();
+    start = now_ns();
+    for (m::size_t index = 32; index > 0; --index) {
+      result.checksum += static_cast<uint64_t>(tokens[index - 1].capacity);
+      adapter.release(tokens[index - 1]);
+    }
+  }
+  if (!late_large_probe(adapter, result)) return false;
+  result.elapsed_ns = measured + now_ns() - start;
+  result.operations = cycles * 64 + 2;
+  adapter.finalize();
+  return result.live_bytes == 0 && result.full_recovery != 0;
+}
+
+template <class Adapter>
+static bool dispatch_workload(const char* workload, Adapter& adapter,
+                              metrics& result,
+                              m::size_t iterations) noexcept {
+  if (strings_equal(workload, "raw_order"))
+    return raw_order_workload(adapter, result, iterations);
+  if (strings_equal(workload, "chain_trace"))
+    return chain_trace_workload(adapter, result, iterations);
+  if (strings_equal(workload, "mixed_fragmentation"))
+    return mixed_fragmentation_workload(adapter, result, iterations);
+  if (strings_equal(workload, "growth_corridor"))
+    return growth_corridor_workload(adapter, result, iterations);
+  if (strings_equal(workload, "segmented_append"))
+    return segmented_append_workload(adapter, result, iterations);
+  if (strings_equal(workload, "awkward_capacity"))
+    return awkward_capacity_workload(adapter, result, iterations);
+  return false;
+}
+
+static bool chain_int_workload(chain_environment& environment, metrics& result,
+                               m::size_t iterations) noexcept {
+  using container = m::chain<int, chain_allocator>;
+  result.metadata_bytes =
+      page_allocator::metadata_size + chain_allocator::metadata_size;
+  result.bookkeeping_bytes =
+      sizeof(page_allocator) + sizeof(chain_allocator) + sizeof(container);
+  auto target = iterations * 256;
+  if (target < 32768) target = 32768;
+
+  m::size_t before_actual = environment.allocator.debug_current_live_actual_bytes();
+  auto start = now_ns();
+  {
+    container values{environment.allocator};
+    int* saved = nullptr;
+    for (m::size_t index = 0; index < target; ++index) {
+      auto inserted = values.push_back(static_cast<int>(index));
+      if (!saved) saved = &*inserted;
+    }
+    if (!saved || *saved != 0) ++result.saved_pointer_failures;
+    for (auto& value : values) {
+      result.checksum += static_cast<uint64_t>(value);
+    }
+    if (*saved != 0) ++result.saved_pointer_failures;
+    auto storage = values.debug_storage_stats_snapshot();
+    result.allocation_calls = storage.committed_block_count;
+    result.bookkeeping_bytes += storage.live_rope_node_bytes +
+                                storage.free_interval_record_slot_bytes +
+                                storage.known_metadata_slot_bytes;
+    auto actual = environment.allocator.debug_current_live_actual_bytes();
+    actual = actual > before_actual ? actual - before_actual : actual;
+    result.requested_bytes = target * sizeof(int);
+    result.returned_bytes = actual;
+    result.live_bytes = actual;
+    result.peak_owned_bytes = actual;
+  }
+  result.elapsed_ns = now_ns() - start;
+  result.operations = target * 2;
+  result.live_bytes = 0;
+  result.largest_free_bytes = arena_bytes;
+  result.late_large_success = 1;
+  auto recovered = environment.pages.try_allocate_exact(
+      page_allocator::page_t{0},
+      static_cast<page_allocator::page_t>(page_count));
+  result.full_recovery = recovered ? 1 : 0;
+  if (recovered)
+    environment.pages.deallocate(
+        page_allocator::page_t{0},
+        static_cast<page_allocator::page_t>(page_count));
+  return result.saved_pointer_failures == 0 && result.full_recovery != 0;
+}
+
+static void print_header() noexcept {
+  puts("schema\tworkload\tvariant\toperations\telapsed_ns\trequested_bytes\t"
+       "returned_bytes\tlive_bytes\tpeak_owned_bytes\tcopied_bytes\t"
+       "copy_move_constructors\tsaved_pointer_failures\tmetadata_bytes\t"
+       "bookkeeping_bytes\tlargest_free_bytes\tlate_large_success\t"
+       "visited_units\tsplits\tcoalesces\texpansion_attempts\t"
+       "expansion_successes\tallocation_calls\tfull_recovery\tchecksum");
+}
+
+static void print_result(const char* workload, const char* variant,
+                         const metrics& result) noexcept {
+  printf(
+      "cdra-v1\t%s\t%s\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t"
+      "%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t%llu\n",
+      workload, variant, static_cast<size_t>(result.operations),
+      static_cast<size_t>(result.elapsed_ns),
+      static_cast<size_t>(result.requested_bytes),
+      static_cast<size_t>(result.returned_bytes),
+      static_cast<size_t>(result.live_bytes),
+      static_cast<size_t>(result.peak_owned_bytes),
+      static_cast<size_t>(result.copied_bytes),
+      static_cast<size_t>(result.copy_move_constructors),
+      static_cast<size_t>(result.saved_pointer_failures),
+      static_cast<size_t>(result.metadata_bytes),
+      static_cast<size_t>(result.bookkeeping_bytes),
+      static_cast<size_t>(result.largest_free_bytes),
+      static_cast<size_t>(result.late_large_success),
+      static_cast<size_t>(result.visited_units),
+      static_cast<size_t>(result.splits),
+      static_cast<size_t>(result.coalesces),
+      static_cast<size_t>(result.expansion_attempts),
+      static_cast<size_t>(result.expansion_successes),
+      static_cast<size_t>(result.allocation_calls),
+      static_cast<size_t>(result.full_recovery),
+      static_cast<unsigned long long>(result.checksum));
+}
+
+static void usage(const char* program) noexcept {
+  fprintf(stderr,
+          "usage: %s VARIANT WORKLOAD [ITERATIONS]\n"
+          "variants: page_direct page_control page_scatter chain_allocator cdra_pack "
+          "cdra_growth chain_int\n"
+          "workloads: raw_order chain_trace mixed_fragmentation "
+          "growth_corridor segmented_append awkward_capacity\n",
+          program);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc < 3 || argc > 4) {
+    usage(argv[0]);
+    return EXIT_FAILURE;
+  }
+  auto* variant = argv[1];
+  auto* workload = argv[2];
+  auto iterations = argc == 4 ? parse_size(argv[3]) : m::size_t{512};
+  if (iterations == 0) {
+    usage(argv[0]);
+    return EXIT_FAILURE;
+  }
+
+  metrics result{};
+  bool success = false;
+  if (strings_equal(variant, "page_direct")) {
+    page_environment environment{};
+    page_adapter<false> adapter{environment, result};
+    success = dispatch_workload(workload, adapter, result, iterations);
+  } else if (strings_equal(variant, "page_control")) {
+    page_environment environment{};
+    page_adapter<true> adapter{environment, result};
+    success = dispatch_workload(workload, adapter, result, iterations);
+  } else if (strings_equal(variant, "page_scatter") &&
+             !strings_equal(workload, "growth_corridor") &&
+             !strings_equal(workload, "segmented_append")) {
+    page_environment environment{};
+    page_scatter_adapter adapter{environment, result};
+    success = dispatch_workload(workload, adapter, result, iterations);
+  } else if (strings_equal(variant, "chain_allocator")) {
+    chain_environment environment{};
+    chain_adapter adapter{environment, result};
+    success = dispatch_workload(workload, adapter, result, iterations);
+  } else if (strings_equal(variant, "cdra_pack")) {
+    cdra_environment environment{};
+    cdra_adapter adapter{environment, result,
+                         x::cdra_placement::pack_for_coalescing};
+    success = dispatch_workload(workload, adapter, result, iterations);
+  } else if (strings_equal(variant, "cdra_growth")) {
+    cdra_environment environment{};
+    cdra_adapter adapter{environment, result,
+                         x::cdra_placement::preserve_right_growth};
+    success = dispatch_workload(workload, adapter, result, iterations);
+  } else if (strings_equal(variant, "chain_int") &&
+             strings_equal(workload, "segmented_append")) {
+    chain_environment environment{};
+    success = chain_int_workload(environment, result, iterations);
+  } else {
+    usage(argv[0]);
+    return EXIT_FAILURE;
+  }
+
+  if (!success) {
+    fprintf(stderr, "benchmark workload failed: variant=%s workload=%s\n",
+            variant, workload);
+    return EXIT_FAILURE;
+  }
+  print_header();
+  print_result(workload, variant, result);
+  return EXIT_SUCCESS;
+}

@@ -1,0 +1,2 @@
+# Exact public headers that still reject -fno-exceptions or -fno-rtti.
+# Phase 7 freezes this set; it may only shrink and Phase 22 removes it.

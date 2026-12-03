@@ -1,0 +1,23 @@
+# id<TAB>kind<TAB>component<TAB>source<TAB>test-or-target<TAB>coverage
+component-cppmagic	component	cppmagic	cmake/dependency/consumers/cppmagic.cpp	ogi_dependency_cppmagic	atomic builtin surface and exported cppmagic target
+component-core	component	core	cmake/dependency/consumers/core.cpp	ogi_dependency_core	allocator resource layout placement construction and exported core target
+component-strict	component	strict	cmake/dependency/consumers/strict_new_surface.cpp	ogi_installed_strict_new_surface	strict compile and link policy export
+component-hosted	component	hosted	cmake/dependency/consumers/hosted.cpp	ogi_dependency_hosted_compat	explicit hosted allocation and exception compatibility export
+component-threading	component	threading	cmake/dependency/consumers/threading.cpp	ogi_dependency_threading	pthread synchronization and exported threading target
+component-executor	component	executor	cmake/dependency/consumers/executor.cpp	ogi_dependency_executor	caller-backed thread pool construction lifecycle and process TLS keys
+component-coroutine	component	coroutine	cmake/dependency/consumers/coroutine.cpp	ogi_dependency_coroutine	planned coroutine frame promise and in-tree coroutine language ABI
+component-reactor	component	reactor	cmake/dependency/consumers/reactor.cpp	ogi_dependency_reactor	caller-backed reactor descriptor operation timer and I/O surfaces
+component-common	component	common	cmake/dependency/consumers/common.cpp	ogi_dependency_common	aggregate export without extra ABI
+out-of-line-entrypoints	inventory	all	-	dependency artifact manifests	production package is header-only and has no support object archive or DSO
+placement-new	abi-sensitive	core	cmake/dependency/consumers/core.cpp	dependency.evidence.core	in-tree scalar placement new is defined and symbol-scanned
+global-allocation	negative	core	cmake/dependency/negative/strict-global-allocation.cpp	strict-global-allocation	allocating make_unique and global new surface is unavailable in strict mode
+throw-policy	negative	threading	cmake/dependency/negative/strict-throw-policy.cpp	strict-throw-policy	throwing C API policy is unavailable in strict mode
+exception-capture	negative	coroutine	cmake/dependency/negative/strict-exception-capture.cpp	strict-exception-capture	exception pointer capture and rethrow policy is unavailable in strict mode
+throwing-queue	negative	core	cmake/dependency/negative/strict-throwing-queue.cpp	strict-throwing-queue	throwing bounded-queue construction is unavailable in strict mode
+hosted-mixed-policy	negative	hosted	cmake/dependency/negative/strict-hosted-mix.cpp	strict-hosted-mix	strict and hosted source policies cannot coexist
+atomic-helper	abi-sensitive	cppmagic	cmake/dependency/consumers/cppmagic.cpp	dependency.evidence.cppmagic	lock-free atomic operation emits no libatomic helper
+nonlockfree-atomic	negative	cppmagic	cmake/dependency/negative/strict-nonlockfree-atomic.cpp	strict-nonlockfree-atomic	non-lock-free atomic instantiation is rejected
+coroutine-frame	allocation-sensitive	coroutine	cmake/dependency/consumers/coroutine.cpp	dependency.evidence.coroutine	planned provider only with no hosted frame allocation
+process-key	abi-sensitive	executor	cmake/dependency/consumers/executor.cpp	dependency.evidence.executor	trivially destructible process key emits no atexit registration
+timer-surface	allocation-sensitive	reactor	cmake/dependency/consumers/reactor.cpp	dependency.evidence.reactor	finite caller-backed timer slots heap and expiry batch
+compiler-helper-members	abi-sensitive	all	-	dependency archive extraction	libgcc archive admitted as input but zero extracted members are accepted

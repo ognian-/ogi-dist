@@ -1,0 +1,208 @@
+#ifndef OGI_MAGIC_STRING
+#define OGI_MAGIC_STRING
+
+#include <ogi/magic/consteval_only.hpp>
+#include <string_view>
+
+namespace std {
+
+template <class CharT, class Traits = char_traits<CharT>,
+          class Alloc = allocator<CharT>>
+class basic_string {
+    CharT* data_ = nullptr;
+    ogi::magic::size_t size_ = 0;
+    ogi::magic::size_t cap_ = 0;
+
+    constexpr void grow(ogi::magic::size_t new_cap) {
+        CharT* new_data = new CharT[new_cap + 1];
+        for (ogi::magic::size_t i = 0; i < size_; ++i)
+            new_data[i] = data_[i];
+        new_data[size_] = CharT{};
+        delete[] data_;
+        data_ = new_data;
+        cap_ = new_cap;
+    }
+
+public:
+    using value_type = CharT;
+    using size_type = ogi::magic::size_t;
+    using reference = CharT&;
+    using const_reference = const CharT&;
+    using pointer = CharT*;
+    using const_pointer = const CharT*;
+    using iterator = CharT*;
+    using const_iterator = const CharT*;
+
+    static constexpr size_type npos = size_type(-1);
+
+    constexpr basic_string() {
+        ::ogi::magic::detail::require_consteval_replacement();
+    }
+
+    constexpr basic_string(const CharT* s) : basic_string() {
+        if (s) {
+            size_type len = 0;
+            while (s[len]) ++len;
+            if (len) {
+                data_ = new CharT[len + 1];
+                cap_ = len;
+                size_ = len;
+                for (size_type i = 0; i < len; ++i) data_[i] = s[i];
+                data_[len] = CharT{};
+            }
+        }
+    }
+
+    constexpr basic_string(const CharT* s, size_type len) : basic_string() {
+        if (len) {
+            data_ = new CharT[len + 1];
+            cap_ = len;
+            size_ = len;
+            for (size_type i = 0; i < len; ++i) data_[i] = s[i];
+            data_[len] = CharT{};
+        }
+    }
+
+    constexpr basic_string(basic_string_view<CharT, Traits> sv)
+        : basic_string(sv.data(), sv.size()) {}
+
+    constexpr basic_string(const basic_string& o) : basic_string() {
+        if (o.size_) {
+            data_ = new CharT[o.size_ + 1];
+            cap_ = o.size_;
+            size_ = o.size_;
+            for (size_type i = 0; i < size_; ++i) data_[i] = o.data_[i];
+            data_[size_] = CharT{};
+        }
+    }
+
+    constexpr basic_string(basic_string&& o) noexcept
+        : data_(o.data_), size_(o.size_), cap_(o.cap_) {
+        o.data_ = nullptr;
+        o.size_ = 0;
+        o.cap_ = 0;
+    }
+
+    constexpr ~basic_string() {
+        ::ogi::magic::detail::require_consteval_replacement();
+        delete[] data_;
+    }
+
+    constexpr basic_string& operator=(const basic_string& o) {
+        if (this != &o) {
+            delete[] data_;
+            data_ = nullptr;
+            size_ = 0;
+            cap_ = 0;
+            if (o.size_) {
+                data_ = new CharT[o.size_ + 1];
+                cap_ = o.size_;
+                size_ = o.size_;
+                for (size_type i = 0; i < size_; ++i) data_[i] = o.data_[i];
+                data_[size_] = CharT{};
+            }
+        }
+        return *this;
+    }
+
+    constexpr basic_string& operator=(basic_string&& o) noexcept {
+        if (this != &o) {
+            delete[] data_;
+            data_ = o.data_;
+            size_ = o.size_;
+            cap_ = o.cap_;
+            o.data_ = nullptr;
+            o.size_ = 0;
+            o.cap_ = 0;
+        }
+        return *this;
+    }
+
+    constexpr const CharT* data() const noexcept {
+        return data_ ? data_ : reinterpret_cast<const CharT*>(u8"");
+    }
+    constexpr const CharT* c_str() const noexcept { return data(); }
+    constexpr size_type size() const noexcept { return size_; }
+    constexpr size_type length() const noexcept { return size_; }
+    constexpr bool empty() const noexcept { return size_ == 0; }
+
+    constexpr CharT& operator[](size_type i) { return data_[i]; }
+    constexpr const CharT& operator[](size_type i) const { return data_[i]; }
+
+    constexpr iterator begin() noexcept { return data_; }
+    constexpr const_iterator begin() const noexcept { return data_; }
+    constexpr iterator end() noexcept { return data_ + size_; }
+    constexpr const_iterator end() const noexcept { return data_ + size_; }
+
+    constexpr void push_back(CharT ch) {
+        if (size_ == cap_) grow(cap_ ? cap_ * 2 : 4);
+        data_[size_++] = ch;
+        data_[size_] = CharT{};
+    }
+
+    constexpr basic_string& append(const CharT* s, size_type len) {
+        for (size_type i = 0; i < len; ++i) push_back(s[i]);
+        return *this;
+    }
+
+    constexpr basic_string& append(basic_string_view<CharT, Traits> sv) {
+        return append(sv.data(), sv.size());
+    }
+
+    constexpr basic_string& operator+=(CharT ch) {
+        push_back(ch);
+        return *this;
+    }
+
+    constexpr basic_string& operator+=(const basic_string& s) {
+        return append(s.data_, s.size_);
+    }
+
+    constexpr basic_string& operator+=(basic_string_view<CharT, Traits> sv) {
+        return append(sv);
+    }
+
+    constexpr void clear() {
+        size_ = 0;
+        if (data_) data_[0] = CharT{};
+    }
+
+    constexpr operator basic_string_view<CharT, Traits>() const noexcept {
+        return basic_string_view<CharT, Traits>(data(), size_);
+    }
+
+    friend constexpr bool operator==(const basic_string& a,
+                                     const basic_string& b) noexcept {
+        if (a.size_ != b.size_) return false;
+        for (size_type i = 0; i < a.size_; ++i)
+            if (a.data_[i] != b.data_[i]) return false;
+        return true;
+    }
+
+    friend constexpr bool operator==(const basic_string& a,
+                                     const CharT* b) noexcept {
+        size_type i = 0;
+        for (; i < a.size_ && b[i]; ++i)
+            if (a.data_[i] != b[i]) return false;
+        return i == a.size_ && !b[i];
+    }
+};
+
+template <class CharT, class Traits, class Alloc>
+constexpr basic_string<CharT, Traits, Alloc> operator+(
+    const basic_string<CharT, Traits, Alloc>& a,
+    const basic_string<CharT, Traits, Alloc>& b) {
+    basic_string<CharT, Traits, Alloc> r(a);
+    r += b;
+    return r;
+}
+
+using string = basic_string<char>;
+using u8string = basic_string<char8_t>;
+using wstring = basic_string<wchar_t>;
+using u16string = basic_string<char16_t>;
+using u32string = basic_string<char32_t>;
+
+}  // namespace std
+
+#endif  // OGI_MAGIC_STRING

@@ -1,0 +1,40 @@
+#ifndef OGI_MAGIC_NEW
+#define OGI_MAGIC_NEW
+
+#include <ogi/magic/cstddef.hpp>
+
+namespace std {
+
+struct nothrow_t {
+    explicit nothrow_t() = default;
+};
+inline constexpr nothrow_t nothrow{};
+
+enum class align_val_t : ogi::magic::size_t {};
+
+struct destroying_delete_t {
+    explicit destroying_delete_t() = default;
+};
+inline constexpr destroying_delete_t destroying_delete{};
+
+#ifdef __GCC_DESTRUCTIVE_SIZE
+inline constexpr ogi::magic::size_t hardware_destructive_interference_size =
+    __GCC_DESTRUCTIVE_SIZE;
+inline constexpr ogi::magic::size_t hardware_constructive_interference_size =
+    __GCC_CONSTRUCTIVE_SIZE;
+#endif
+
+}  // namespace std
+
+[[nodiscard]] inline void* operator new(ogi::magic::size_t,
+                                         void* p) noexcept {
+    return p;
+}
+[[nodiscard]] inline void* operator new[](ogi::magic::size_t,
+                                           void* p) noexcept {
+    return p;
+}
+inline void operator delete(void*, void*) noexcept {}
+inline void operator delete[](void*, void*) noexcept {}
+
+#endif  // OGI_MAGIC_NEW

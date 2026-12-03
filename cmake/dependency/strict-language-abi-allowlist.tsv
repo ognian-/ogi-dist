@@ -1,0 +1,3 @@
+# regex<TAB>definition<TAB>reason
+^_ZSt14noop_coroutinev$	cppmagic/include/coroutine	in-tree inline language coroutine shim
+^_ZN(K)?St16coroutine_handle	cppmagic/include/coroutine	in-tree inline language coroutine handle

@@ -1,0 +1,42 @@
+# symbol<TAB>provider<TAB>reason
+# Exact native Linux/musl x86-64 union observed from strict Debug and Release
+# objects, archives, and executables. Additions require review and evidence.
+__errno_location	musl-libc	errno access for checked C/POSIX calls
+__libc_start_main	musl-crt	ELF process startup
+accept4	musl-libc	Linux socket acceptance primitive
+clock_gettime	musl-libc	monotonic timer clock
+close	musl-libc	file-descriptor release
+epoll_create1	musl-libc	Linux reactor creation
+epoll_ctl	musl-libc	Linux reactor registration
+epoll_wait	musl-libc	Linux reactor wait
+eventfd	musl-libc	Linux reactor wake handle
+fcntl	musl-libc	file-descriptor validation and flags
+fprintf	musl-libc	Debug-only native thread diagnostic
+fstat	musl-libc	Debug-only native thread diagnostic
+getsockopt	musl-libc	socket completion status
+memcpy	musl-libc	compiler-emitted byte copy
+memset	musl-libc	compiler-emitted byte initialization
+munmap	musl-libc	explicit owned-adapter reclamation path
+pthread_attr_destroy	musl-libc	thread attribute lifecycle
+pthread_attr_init	musl-libc	thread attribute lifecycle
+pthread_attr_setstack	musl-libc	caller-backed planned thread stack
+pthread_create	musl-libc	planned worker admission
+pthread_getspecific	musl-libc	borrowed runtime context lookup
+pthread_join	musl-libc	bounded worker shutdown
+pthread_key_create	musl-libc	process-lifetime context-key creation
+pthread_mutex_destroy	musl-libc	POSIX synchronization lifecycle
+pthread_mutex_lock	musl-libc	POSIX synchronization
+pthread_mutex_unlock	musl-libc	POSIX synchronization
+pthread_setname_np	musl-libc	best-effort worker naming
+pthread_setspecific	musl-libc	borrowed runtime context publication
+pthread_sigmask	musl-libc	worker signal-mask policy
+read	musl-libc	reactor wake-handle drain
+readlink	musl-libc	Debug-only native thread diagnostic
+readv	musl-libc	scatter read operation
+sigaddset	musl-libc	worker signal-mask construction
+sigemptyset	musl-libc	worker signal-mask construction
+snprintf	musl-libc	Debug-only native thread diagnostic
+stderr	musl-libc	Debug-only native thread diagnostic stream
+syscall	musl-libc	Linux futex primitive
+write	musl-libc	reactor wake-handle publication
+writev	musl-libc	gather write operation

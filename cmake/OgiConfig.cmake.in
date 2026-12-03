@@ -1,0 +1,56 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+
+set(_Ogi_supported_components
+  cppmagic core strict hosted threading executor coroutine reactor common)
+if(@OGI_BUILD_IO@)
+  list(APPEND _Ogi_supported_components io)
+endif()
+if(@OGI_BUILD_NATURAL@)
+  list(APPEND _Ogi_supported_components natural)
+endif()
+if(@OGI_BUILD_MEMORY@ OR @OGI_BUILD_NATURAL@)
+  list(APPEND _Ogi_supported_components memory)
+endif()
+
+if(NOT Ogi_FIND_COMPONENTS)
+  set(Ogi_FIND_COMPONENTS common)
+endif()
+
+set(_Ogi_needs_system FALSE)
+foreach(_Ogi_component IN LISTS Ogi_FIND_COMPONENTS)
+  if(NOT _Ogi_component IN_LIST _Ogi_supported_components)
+    set(Ogi_${_Ogi_component}_FOUND FALSE)
+    if(Ogi_FIND_REQUIRED_${_Ogi_component})
+      set(Ogi_NOT_FOUND_MESSAGE
+        "Unsupported Ogi component '${_Ogi_component}'. Supported components: ${_Ogi_supported_components}")
+      set(Ogi_FOUND FALSE)
+      return()
+    endif()
+    continue()
+  endif()
+  if(_Ogi_component MATCHES "^(threading|executor|coroutine|reactor|common|io)$")
+    set(_Ogi_needs_system TRUE)
+  endif()
+endforeach()
+
+include("${CMAKE_CURRENT_LIST_DIR}/OgiCoreTargets.cmake")
+
+if(_Ogi_needs_system)
+  set(THREADS_PREFER_PTHREAD_FLAG ON)
+  find_dependency(Threads)
+  include("${CMAKE_CURRENT_LIST_DIR}/OgiSystemTargets.cmake")
+endif()
+
+foreach(_Ogi_component IN LISTS Ogi_FIND_COMPONENTS)
+  if(_Ogi_component IN_LIST _Ogi_supported_components)
+    set(Ogi_${_Ogi_component}_FOUND TRUE)
+  endif()
+endforeach()
+
+check_required_components(Ogi)
+
+unset(_Ogi_component)
+unset(_Ogi_needs_system)
+unset(_Ogi_supported_components)

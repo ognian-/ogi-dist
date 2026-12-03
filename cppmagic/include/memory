@@ -1,0 +1,28 @@
+#ifndef OGI_MAGIC_MEMORY
+#define OGI_MAGIC_MEMORY
+
+#include <ogi/magic/cstddef.hpp>
+
+namespace std {
+
+template <class T>
+constexpr T* addressof(T& arg) noexcept {
+    return __builtin_addressof(arg);
+}
+
+template <class T>
+const T* addressof(const T&&) = delete;
+
+template <class T>
+constexpr T&& forward(__remove_reference(T)& t) noexcept {
+    return static_cast<T&&>(t);
+}
+
+template <class T>
+constexpr T&& forward(__remove_reference(T)&& t) noexcept {
+    return static_cast<T&&>(t);
+}
+
+}  // namespace std
+
+#endif  // OGI_MAGIC_MEMORY

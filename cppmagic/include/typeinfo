@@ -1,0 +1,37 @@
+#ifndef OGI_MAGIC_TYPEINFO
+#define OGI_MAGIC_TYPEINFO
+
+#include <ogi/magic/cstddef.hpp>
+
+namespace std {
+
+class type_info {
+public:
+    virtual ~type_info();
+
+    const char* name() const noexcept { return name_; }
+
+    bool operator==(const type_info& rhs) const noexcept {
+        return name_ == rhs.name_;
+    }
+
+    bool before(const type_info& rhs) const noexcept {
+        return name_ < rhs.name_;
+    }
+
+    ogi::magic::size_t hash_code() const noexcept {
+        return reinterpret_cast<ogi::magic::size_t>(name_);
+    }
+
+    type_info(const type_info&) = delete;
+    type_info& operator=(const type_info&) = delete;
+
+protected:
+    const char* name_;
+
+    explicit type_info(const char* n) : name_(n) {}
+};
+
+}  // namespace std
+
+#endif  // OGI_MAGIC_TYPEINFO

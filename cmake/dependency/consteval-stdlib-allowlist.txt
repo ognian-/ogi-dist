@@ -1,0 +1,12 @@
+# file|trimmed source line
+# Only constant-evaluation reflection code may use cppmagic's hosted-name
+# vector/string/optional replacements. Runtime helper APIs use ogi types.
+common/include/ogi/capi/enum.hpp|#include <optional>
+common/include/ogi/capi/enum.hpp|consteval std::optional<E> auto_enum_cast(ogi::underlying_type_t<E> raw) {
+common/include/ogi/capi/resource.hpp|#include <string>
+common/include/ogi/capi/resource.hpp|#include <vector>
+common/include/ogi/capi/resource.hpp|.name = std::string(M::name.data, M::name.size())}))<semicolon>
+common/include/ogi/capi/resource.hpp|std::vector<std::meta::info> members<semicolon>
+common/include/ogi/tuple.hpp|consteval std::string tuple_field_name(size_t i) {
+common/include/ogi/tuple.hpp|std::string s = "_"<semicolon>
+common/include/ogi/tuple.hpp|std::vector<std::meta::info> specs<semicolon>

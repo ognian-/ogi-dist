@@ -1,0 +1,99 @@
+#ifndef OGI_MAGIC_RANGES
+#define OGI_MAGIC_RANGES
+
+#include <ogi/magic/cstddef.hpp>
+
+namespace std {
+
+// [concept.same]
+template <class T, class U>
+concept same_as = __is_same(T, U) && __is_same(U, T);
+
+// [meta.trans.other]
+namespace __detail {
+template <class T>
+struct __remove_cvref_impl {
+    using type = __remove_cvref(T);
+};
+}  // namespace __detail
+
+template <class T>
+using remove_cvref_t = typename __detail::__remove_cvref_impl<T>::type;
+
+namespace ranges {
+
+namespace __detail {
+template <class T>
+T&& __declval() noexcept;
+}  // namespace __detail
+
+// begin CPO
+namespace __cpo {
+
+struct _Begin {
+    template <class T>
+    constexpr auto operator()(T& t) const -> decltype(t.begin()) {
+        return t.begin();
+    }
+
+    template <class T, ogi::magic::size_t N>
+    constexpr T* operator()(T (&arr)[N]) const noexcept {
+        return arr;
+    }
+};
+
+struct _End {
+    template <class T>
+    constexpr auto operator()(T& t) const -> decltype(t.end()) {
+        return t.end();
+    }
+
+    template <class T, ogi::magic::size_t N>
+    constexpr T* operator()(T (&arr)[N]) const noexcept {
+        return arr + N;
+    }
+};
+
+}  // namespace __cpo
+
+inline constexpr __cpo::_Begin begin{};
+inline constexpr __cpo::_End end{};
+
+// [range.range]
+template <class R>
+concept range = requires(R& r) {
+    ranges::begin(r);
+    ranges::end(r);
+};
+
+// [range.refinements]
+template <class R>
+concept input_range = range<R>;
+
+// [range.access]
+template <class R>
+using iterator_t = decltype(ranges::begin(__detail::__declval<R&>()));
+
+template <class R>
+using sentinel_t = decltype(ranges::end(__detail::__declval<R&>()));
+
+namespace __detail {
+template <class R>
+struct __range_value {
+    using type = std::remove_cvref_t<
+        decltype(*ranges::begin(__detail::__declval<R&>()))>;
+};
+}  // namespace __detail
+
+template <class R>
+using range_value_t = typename __detail::__range_value<R>::type;
+
+template <class R>
+using range_reference_t =
+    decltype(*ranges::begin(__detail::__declval<R&>()));
+
+}  // namespace ranges
+
+}  // namespace std
+
+#endif  // OGI_MAGIC_RANGES

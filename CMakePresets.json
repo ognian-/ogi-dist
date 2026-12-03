@@ -1,0 +1,484 @@
+{
+  "version": 9,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 31,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "freebsd-base",
+      "hidden": true,
+      "displayName": "FreeBSD GCC trunk base",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake/toolchains/gcc-trunk-sanitizer-freebsd.cmake",
+        "BUILD_TESTING": "ON"
+      }
+    },
+    {
+      "name": "linux-base",
+      "hidden": true,
+      "displayName": "Linux GCC trunk base",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake/toolchains/gcc-trunk.cmake",
+        "OGI_GCC_TRUNK_PREFIX": "$env{HOME}/install/gcc-trunk",
+        "OGI_STRICT_RUNTIME": "OFF",
+        "BUILD_TESTING": "ON"
+      }
+    },
+    {
+      "name": "linux-musl-base",
+      "hidden": true,
+      "displayName": "Linux musl GCC trunk base",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "OGI_EXPECT_LIBC": "musl"
+      }
+    },
+    {
+      "name": "linux-glibc-base",
+      "hidden": true,
+      "displayName": "Linux glibc GCC trunk base",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "OGI_EXPECT_LIBC": "glibc"
+      }
+    },
+    {
+      "name": "freebsd-deb",
+      "displayName": "FreeBSD Debug",
+      "inherits": "freebsd-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "OGI_SANITIZER": "none"
+      }
+    },
+    {
+      "name": "freebsd-reldeb",
+      "displayName": "FreeBSD RelWithDebInfo",
+      "inherits": "freebsd-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "OGI_SANITIZER": "none"
+      }
+    },
+    {
+      "name": "freebsd-rel",
+      "displayName": "FreeBSD Release",
+      "inherits": "freebsd-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "OGI_SANITIZER": "none"
+      }
+    },
+    {
+      "name": "freebsd-asan",
+      "displayName": "FreeBSD Debug + ASan",
+      "inherits": "freebsd-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "OGI_SANITIZER": "asan"
+      }
+    },
+    {
+      "name": "freebsd-tsan",
+      "displayName": "FreeBSD Debug + TSan",
+      "inherits": "freebsd-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "OGI_SANITIZER": "tsan"
+      }
+    },
+    {
+      "name": "linux-deb",
+      "displayName": "Linux Debug",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "OGI_SANITIZER": "none"
+      }
+    },
+    {
+      "name": "linux-reldeb",
+      "displayName": "Linux RelWithDebInfo",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "OGI_SANITIZER": "none"
+      }
+    },
+    {
+      "name": "linux-rel",
+      "displayName": "Linux Release",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "OGI_SANITIZER": "none"
+      }
+    },
+    {
+      "name": "linux-asan",
+      "displayName": "Linux Debug + ASan",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "OGI_SANITIZER": "asan"
+      }
+    },
+    {
+      "name": "linux-tsan",
+      "displayName": "Linux Debug + TSan",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "OGI_SANITIZER": "tsan"
+      }
+    },
+    {
+      "name": "linux-musl-deb",
+      "displayName": "Linux musl Debug",
+      "inherits": "linux-musl-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "OGI_SANITIZER": "none"
+      }
+    },
+    {
+      "name": "linux-musl-rel",
+      "displayName": "Linux musl Release",
+      "inherits": "linux-musl-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "OGI_SANITIZER": "none"
+      }
+    },
+    {
+      "name": "linux-musl-asan",
+      "displayName": "Linux musl Debug + ASan",
+      "inherits": "linux-musl-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "OGI_SANITIZER": "asan"
+      }
+    },
+    {
+      "name": "linux-musl-tsan",
+      "displayName": "Linux musl Debug + TSan",
+      "inherits": "linux-musl-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "OGI_SANITIZER": "tsan"
+      }
+    },
+    {
+      "name": "linux-musl-ubsan",
+      "displayName": "Linux musl Debug + UBSan",
+      "inherits": "linux-musl-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "OGI_SANITIZER": "ubsan"
+      }
+    },
+    {
+      "name": "linux-musl-strict",
+      "displayName": "Linux musl strict dependency frontier",
+      "description": "Builds the waiver-free strict dependency, source, header, and installed-package qualification surface.",
+      "inherits": "linux-musl-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "OGI_SANITIZER": "none",
+        "OGI_STRICT_RUNTIME": "ON"
+      }
+    },
+    {
+      "name": "linux-glibc-deb",
+      "displayName": "Linux glibc Debug",
+      "inherits": "linux-glibc-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "OGI_SANITIZER": "none"
+      }
+    },
+    {
+      "name": "linux-glibc-rel",
+      "displayName": "Linux glibc Release",
+      "inherits": "linux-glibc-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "OGI_SANITIZER": "none"
+      }
+    },
+    {
+      "name": "linux-glibc-asan",
+      "displayName": "Linux glibc Debug + ASan",
+      "inherits": "linux-glibc-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "OGI_SANITIZER": "asan"
+      }
+    },
+    {
+      "name": "linux-glibc-tsan",
+      "displayName": "Linux glibc Debug + TSan",
+      "inherits": "linux-glibc-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "OGI_SANITIZER": "tsan"
+      }
+    },
+    {
+      "name": "linux-glibc-ubsan",
+      "displayName": "Linux glibc Debug + UBSan",
+      "inherits": "linux-glibc-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "OGI_SANITIZER": "ubsan"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "freebsd-deb",
+      "configurePreset": "freebsd-deb"
+    },
+    {
+      "name": "freebsd-reldeb",
+      "configurePreset": "freebsd-reldeb"
+    },
+    {
+      "name": "freebsd-rel",
+      "configurePreset": "freebsd-rel"
+    },
+    {
+      "name": "freebsd-asan",
+      "configurePreset": "freebsd-asan"
+    },
+    {
+      "name": "freebsd-tsan",
+      "configurePreset": "freebsd-tsan"
+    },
+    {
+      "name": "linux-deb",
+      "configurePreset": "linux-deb"
+    },
+    {
+      "name": "linux-reldeb",
+      "configurePreset": "linux-reldeb"
+    },
+    {
+      "name": "linux-rel",
+      "configurePreset": "linux-rel"
+    },
+    {
+      "name": "linux-asan",
+      "configurePreset": "linux-asan"
+    },
+    {
+      "name": "linux-tsan",
+      "configurePreset": "linux-tsan"
+    },
+    {
+      "name": "linux-musl-deb",
+      "configurePreset": "linux-musl-deb"
+    },
+    {
+      "name": "linux-musl-rel",
+      "configurePreset": "linux-musl-rel"
+    },
+    {
+      "name": "linux-musl-asan",
+      "configurePreset": "linux-musl-asan"
+    },
+    {
+      "name": "linux-musl-tsan",
+      "configurePreset": "linux-musl-tsan"
+    },
+    {
+      "name": "linux-musl-ubsan",
+      "configurePreset": "linux-musl-ubsan"
+    },
+    {
+      "name": "linux-musl-strict",
+      "configurePreset": "linux-musl-strict"
+    },
+    {
+      "name": "linux-glibc-deb",
+      "configurePreset": "linux-glibc-deb"
+    },
+    {
+      "name": "linux-glibc-rel",
+      "configurePreset": "linux-glibc-rel"
+    },
+    {
+      "name": "linux-glibc-asan",
+      "configurePreset": "linux-glibc-asan"
+    },
+    {
+      "name": "linux-glibc-tsan",
+      "configurePreset": "linux-glibc-tsan"
+    },
+    {
+      "name": "linux-glibc-ubsan",
+      "configurePreset": "linux-glibc-ubsan"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "freebsd-deb",
+      "configurePreset": "freebsd-deb",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "freebsd-reldeb",
+      "configurePreset": "freebsd-reldeb",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "freebsd-rel",
+      "configurePreset": "freebsd-rel",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "freebsd-asan",
+      "configurePreset": "freebsd-asan",
+      "environment": {
+        "LD_LIBRARY_PATH": "$env{HOME}/install/gcc-trunk-sanitizer/lib"
+      },
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "freebsd-tsan",
+      "configurePreset": "freebsd-tsan",
+      "environment": {
+        "LD_LIBRARY_PATH": "$env{HOME}/install/gcc-trunk-sanitizer/lib"
+      },
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-deb",
+      "configurePreset": "linux-deb",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-reldeb",
+      "configurePreset": "linux-reldeb",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-rel",
+      "configurePreset": "linux-rel",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-asan",
+      "configurePreset": "linux-asan",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-tsan",
+      "configurePreset": "linux-tsan",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-musl-deb",
+      "configurePreset": "linux-musl-deb",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-musl-rel",
+      "configurePreset": "linux-musl-rel",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-musl-asan",
+      "configurePreset": "linux-musl-asan",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-musl-tsan",
+      "configurePreset": "linux-musl-tsan",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-musl-ubsan",
+      "configurePreset": "linux-musl-ubsan",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-musl-strict",
+      "configurePreset": "linux-musl-strict",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-glibc-deb",
+      "configurePreset": "linux-glibc-deb",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-glibc-rel",
+      "configurePreset": "linux-glibc-rel",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-glibc-asan",
+      "configurePreset": "linux-glibc-asan",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-glibc-tsan",
+      "configurePreset": "linux-glibc-tsan",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-glibc-ubsan",
+      "configurePreset": "linux-glibc-ubsan",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

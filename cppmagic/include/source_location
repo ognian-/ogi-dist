@@ -1,0 +1,46 @@
+#ifndef OGI_MAGIC_SOURCE_LOCATION
+#define OGI_MAGIC_SOURCE_LOCATION
+
+#include <ogi/magic/cstdint.hpp>
+
+namespace std {
+
+struct source_location {
+private:
+    struct __impl {
+        const char* _M_file_name;
+        const char* _M_function_name;
+        unsigned _M_line;
+        unsigned _M_column;
+    };
+
+public:
+    static consteval source_location current(
+        const __impl* p = __builtin_source_location()) noexcept {
+        source_location loc;
+        loc.ptr_ = p;
+        return loc;
+    }
+
+    constexpr source_location() noexcept : ptr_(nullptr) {}
+
+    constexpr ogi::magic::uint32_t line() const noexcept {
+        return ptr_ ? ptr_->_M_line : 0;
+    }
+    constexpr ogi::magic::uint32_t column() const noexcept {
+        return ptr_ ? ptr_->_M_column : 0;
+    }
+    constexpr const char* file_name() const noexcept {
+        return ptr_ ? ptr_->_M_file_name : "";
+    }
+    constexpr const char* function_name() const noexcept {
+        return ptr_ ? ptr_->_M_function_name : "";
+    }
+
+private:
+    const __impl* ptr_;
+};
+
+}  // namespace std
+
+#endif  // OGI_MAGIC_SOURCE_LOCATION

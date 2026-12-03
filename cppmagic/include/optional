@@ -1,0 +1,158 @@
+#ifndef OGI_MAGIC_OPTIONAL
+#define OGI_MAGIC_OPTIONAL
+
+#include <ogi/magic/consteval_only.hpp>
+#include <ogi/magic/cstddef.hpp>
+
+namespace std {
+
+struct nullopt_t {
+    enum class _Token { _Tag };
+    explicit constexpr nullopt_t(_Token) noexcept {}
+};
+
+inline constexpr nullopt_t nullopt{nullopt_t::_Token::_Tag};
+
+template <class T>
+class optional {
+    T* ptr_ = nullptr;
+
+public:
+    using value_type = T;
+
+    constexpr optional() noexcept {
+        ::ogi::magic::detail::require_consteval_replacement();
+    }
+    constexpr optional(nullopt_t) noexcept {
+        ::ogi::magic::detail::require_consteval_replacement();
+    }
+
+    constexpr optional(const T& v) : ptr_(new T(v)) {
+        ::ogi::magic::detail::require_consteval_replacement();
+    }
+    constexpr optional(T&& v) : ptr_(new T(static_cast<T&&>(v))) {
+        ::ogi::magic::detail::require_consteval_replacement();
+    }
+
+    template <class U>
+        requires(__is_constructible(T, U&&) &&
+                 !__is_same(__remove_cvref(U), optional) &&
+                 !__is_same(__remove_cvref(U), T) &&
+                 !__is_same(__remove_cvref(U), nullopt_t))
+    constexpr optional(U&& v) : ptr_(new T(static_cast<U&&>(v))) {
+        ::ogi::magic::detail::require_consteval_replacement();
+    }
+
+    constexpr optional(const optional& o) : ptr_(o.ptr_ ? new T(*o.ptr_) : nullptr) {
+        ::ogi::magic::detail::require_consteval_replacement();
+    }
+
+    constexpr optional(optional&& o) noexcept : ptr_(o.ptr_) {
+        ::ogi::magic::detail::require_consteval_replacement();
+        o.ptr_ = nullptr;
+    }
+
+    constexpr ~optional() {
+        ::ogi::magic::detail::require_consteval_replacement();
+        delete ptr_;
+    }
+
+    constexpr optional& operator=(nullopt_t) noexcept {
+        reset();
+        return *this;
+    }
+
+    constexpr optional& operator=(const optional& o) {
+        if (this != &o) {
+            delete ptr_;
+            ptr_ = o.ptr_ ? new T(*o.ptr_) : nullptr;
+        }
+        return *this;
+    }
+
+    constexpr optional& operator=(optional&& o) noexcept {
+        if (this != &o) {
+            delete ptr_;
+            ptr_ = o.ptr_;
+            o.ptr_ = nullptr;
+        }
+        return *this;
+    }
+
+    constexpr optional& operator=(const T& v) {
+        delete ptr_;
+        ptr_ = new T(v);
+        return *this;
+    }
+
+    constexpr optional& operator=(T&& v) {
+        delete ptr_;
+        ptr_ = new T(static_cast<T&&>(v));
+        return *this;
+    }
+
+    constexpr bool has_value() const noexcept { return ptr_ != nullptr; }
+    constexpr explicit operator bool() const noexcept { return ptr_ != nullptr; }
+
+    constexpr T& value() {
+        if (!ptr_) {
+#if __has_builtin(__builtin_constexpr_diag)
+            __builtin_constexpr_diag(2, "",
+                                     "bad optional access");
+#else
+            __asm__("");
+#endif
+        }
+        return *ptr_;
+    }
+
+    constexpr const T& value() const {
+        if (!ptr_) {
+#if __has_builtin(__builtin_constexpr_diag)
+            __builtin_constexpr_diag(2, "",
+                                     "bad optional access");
+#else
+            __asm__("");
+#endif
+        }
+        return *ptr_;
+    }
+
+    constexpr T& operator*() { return *ptr_; }
+    constexpr const T& operator*() const { return *ptr_; }
+    constexpr T* operator->() { return ptr_; }
+    constexpr const T* operator->() const { return ptr_; }
+
+    template <class U>
+    constexpr T value_or(U&& default_value) const {
+        return ptr_ ? *ptr_ : static_cast<T>(static_cast<U&&>(default_value));
+    }
+
+    constexpr void reset() noexcept {
+        delete ptr_;
+        ptr_ = nullptr;
+    }
+
+    template <class... Args>
+    constexpr T& emplace(Args&&... args) {
+        delete ptr_;
+        ptr_ = new T(static_cast<Args&&>(args)...);
+        return *ptr_;
+    }
+
+    friend constexpr bool operator==(const optional& a,
+                                     const optional& b) noexcept {
+        if (a.has_value() != b.has_value()) return false;
+        if (!a.has_value()) return true;
+        return *a == *b;
+    }
+
+    friend constexpr bool operator==(const optional& a,
+                                     nullopt_t) noexcept {
+        return !a.has_value();
+    }
+};
+
+}  // namespace std
+
+#endif  // OGI_MAGIC_OPTIONAL
