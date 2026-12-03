@@ -108,11 +108,30 @@ _ogi_check_capability(OGI_HAVE_CPU_SET [=[
   #include <sched.h>
   int main() { cpu_set_t s{}; CPU_ZERO(&s); CPU_SET(0, &s); return CPU_ISSET(0, &s) ? 0 : 1; }
 ]=])
-_ogi_check_capability(OGI_HAVE_PTHREAD_ATTR_SETAFFINITY_NP [=[
-  #include <pthread.h>
-  #include <sched.h>
-  int main() { pthread_attr_t a{}; cpu_set_t s{}; return ::pthread_attr_setaffinity_np(&a, sizeof(s), &s); }
-]=])
+# A toolchain may use static libraries for ordinary try-compiles. The
+# declaration alone cannot establish that the consumer can link this call.
+block(SCOPE_FOR VARIABLES PROPAGATE OGI_HAVE_PTHREAD_ATTR_SETAFFINITY_NP)
+  set(CMAKE_TRY_COMPILE_TARGET_TYPE EXECUTABLE)
+  list(APPEND CMAKE_REQUIRED_LINK_OPTIONS -nodefaultlibs)
+  list(APPEND CMAKE_REQUIRED_LIBRARIES gcc c)
+  _ogi_check_capability(OGI_LINKS_PTHREAD_ATTR_SETAFFINITY_NP [=[
+    #include <pthread.h>
+    #include <sched.h>
+    #if defined(__FreeBSD__)
+    #include <pthread_np.h>
+    #include <sys/cpuset.h>
+    using native_cpu_set = cpuset_t;
+    #else
+    using native_cpu_set = cpu_set_t;
+    #endif
+    int main() {
+      pthread_attr_t attr{};
+      native_cpu_set cpus{};
+      return ::pthread_attr_setaffinity_np(&attr, sizeof(cpus), &cpus);
+    }
+  ]=])
+  set(OGI_HAVE_PTHREAD_ATTR_SETAFFINITY_NP "${OGI_LINKS_PTHREAD_ATTR_SETAFFINITY_NP}")
+endblock()
 _ogi_check_capability(OGI_HAVE_PTHREAD_SETAFFINITY_NP [=[
   #include <pthread.h>
   #include <sched.h>
