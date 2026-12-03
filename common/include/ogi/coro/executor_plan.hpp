@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <pthread.h>
+#include <unistd.h>
 
 #include <ogi/capi/error.hpp>
 #include <ogi/expected.hpp>
@@ -103,6 +104,15 @@ inline void reclaim_mapped_executor_backing(void* base, size_t bytes) noexcept {
   munmap<capi::ignore_policy>(base, bytes);
 }
 
+[[nodiscard]] constexpr long executor_stack_minimum() noexcept {
+  // A dynamic PTHREAD_STACK_MIN can expand to a private libc entry point.
+  if constexpr (__builtin_constant_p(PTHREAD_STACK_MIN)) {
+    return PTHREAD_STACK_MIN;
+  } else {
+    return ::sysconf(_SC_THREAD_STACK_MIN);
+  }
+}
+
 [[nodiscard]] constexpr expected<executor_plan_descriptor,
                                  executor_prepare_error>
 validate_executor_thread_plan(executor_topology topology,
@@ -120,16 +130,18 @@ validate_executor_thread_plan(executor_topology topology,
     error.resource = resource_errc::invalid_alignment;
     return unexpected{error};
   }
-  if (workers != 0 &&
-      options.stack_bytes < static_cast<size_t>(PTHREAD_STACK_MIN)) {
-    error.resource = resource_errc::insufficient_bytes;
-    return unexpected{error};
-  }
-  if (workers != 0 && !thread_attr::supports_stack()) {
-    error.resource = resource_errc::unsupported_resource;
-    error.system_error = ENOTSUP;
-    error.stage = executor_prepare_stage::prepare_platform;
-    return unexpected{error};
+  if (workers != 0) {
+    const long minimum = executor_stack_minimum();
+    if (minimum > 0 && options.stack_bytes < static_cast<size_t>(minimum)) {
+      error.resource = resource_errc::insufficient_bytes;
+      return unexpected{error};
+    }
+    if (minimum <= 0 || !thread_attr::supports_stack()) {
+      error.resource = resource_errc::unsupported_resource;
+      error.system_error = ENOTSUP;
+      error.stage = executor_prepare_stage::prepare_platform;
+      return unexpected{error};
+    }
   }
   if (options.affinity == executor_affinity_policy::inherit) {
     if (options.affinity_sets != nullptr || options.affinity_count != 0) {

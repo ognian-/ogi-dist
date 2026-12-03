@@ -456,6 +456,13 @@ static int test_strand_plan() {
 }
 
 static int test_prethread_validation() {
+  m::thread_pool_options undersized_stack{};
+  undersized_stack.threads.stack_bytes = 1;
+  auto stack_result = m::thread_pool_core<>::requirements(1, undersized_stack);
+  CHECK(!stack_result &&
+            stack_result.error() == m::resource_errc::insufficient_bytes,
+        "undersized stack rejected prethread");
+
   m::thread_pool_options wrong_route{};
   wrong_route.routing = m::executor_queue_routing::reactor_commands;
   CHECK(!m::thread_pool_core<>::requirements(1, wrong_route).has_value(),
